@@ -37,7 +37,8 @@
 
       <ol style="margin: 0; padding-left: 16px; font-size: 12.5px; color: #444; line-height: 1.7; display: flex; flex-direction: column; gap: 6px;">
         <li>PC에서 마켓 마이페이지 → 주문번호 클릭 → 전체 복사</li>
-        <li>아래 칸에 붙여넣은 후 코드 복사하기</li>
+        <li>아래 칸에 붙여넣은 후 해당되는 카테고리 간편 선택 (없다면 '직접입력' 선택 후 짐패스에서 직접 골라주세요.)</li>
+        <li>코드 복사하기 버튼 클릭</li>
         <li>짐패스 신청서 작성에서 <span style="background: #eef3fb; color: #5b9bd5; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 600;">F12</span> → 콘솔 탭(Console) → 붙여넣고 엔터<br>(붙여넣기 안 되면 allow pasting 입력 후 엔터)</li>
         <li>사은품(노벨티) 있는 경우 블로그 글 참고하여 수동으로 수정</li>
         <li style="color: var(--accent); font-weight: 600;">상품명, 카테고리, 수량, 총 가격 등 검토 후 신청서 제출</li>
@@ -72,21 +73,28 @@ var parsedData = null;
 var MARKETS = {
   nagano: {
     label:      "나가노마켓",
+    origin:     "https://nagano-market.jp",
     productUrl: function(c){ return "https://nagano-market.jp/products/" + c; },
     imageUrls: function(c){ var b = "https://nagano-market.jp/cdn/shop/files/" + c; return [b + "_0_700x.jpg", b + "_1_700x.jpg", b + "_700x.jpg"]; }
   },
   chiikawa: {
     label:      "치이카와마켓",
+    origin:     "https://chiikawamarket.jp",
     productUrl: function(c){ return "https://chiikawamarket.jp/products/" + c; },
     imageUrls: function(c){ var b = "https://chiikawamarket.jp/cdn/shop/files/" + c; return [b + "_0_700x.jpg", b + "_1_700x.jpg", b + "_700x.jpg"]; }
   }
 };
 
-// 이미지 로드 실패 시 data-u(후보 목록, | 구분)의 다음 URL로 교체
+// 이미지 로드 실패 시 다음 URL로 교체
 function imgFallback(img) {
   var u = img.dataset.u.split("|"), n = (+img.dataset.n || 0) + 1;
   if (n < u.length) { img.dataset.n = n; img.src = u[n]; }
   else img.style.opacity = 0.2;
+}
+
+// 이미지 로드
+function imageList(it, cfg) {
+  return (it.mainImage ? [it.mainImage] : []).concat(cfg.imageUrls(it.code));
 }
 
 // ── 카테고리 ──────────────────────────────────────────
@@ -243,7 +251,7 @@ var displayName = it.enName || it.productName || "(상품명 미확인)";
     html +=
       '<div class="item-row">' +
         '<div class="item-top">' +
-          '<img class="item-thumb" src="' + cfg.imageUrls(it.code)[0] + '" data-u="' + cfg.imageUrls(it.code).join("|") + '" onerror="imgFallback(this)">' +
+          '<img class="item-thumb" src="' + imageList(it, cfg)[0] + '" data-u="' + imageList(it, cfg).join("|") + '" onerror="imgFallback(this)">' +
           '<div class="item-info">' +
             '<div class="item-name" id="item-name-' + i + '">' + displayName + '</div>' +            '<div class="item-meta">¥' + Number(it.price).toLocaleString() + ' × ' + it.qty + '개</div>' +
           '</div>' +
@@ -282,7 +290,7 @@ async function translateAndRefresh(parsed) {
       translated = translated.replace(/sea otter/gi, "Rakko"); 
       translated = translated.replace(/flying squirrel/gi, "Momonga"); 
       translated = translated.replace(/Used Bookstore/gi, "Furuhonya"); 
-
+      translated = translated.replace(/Chiikawa Chiikawa/gi, "Chiikawa"); 
 
       it.enName = translated.replace(/"/g, "").trim(); 
 
@@ -297,17 +305,84 @@ async function translateAndRefresh(parsed) {
   }
 }
 
+// ── 주문내역 링크 연동 ─────────────────────────────────
+
+var pastedLinks = [];
+
+document.getElementById("paste-input").addEventListener("paste", function(e) {
+  pastedLinks = [];
+  var html = e.clipboardData ? e.clipboardData.getData("text/html") : "";
+  if (!html) return;
+  var links = new DOMParser().parseFromString(html, "text/html").querySelectorAll('a[href*="/products/"]');
+  for (var i = 0; i < links.length; i++) {
+    var name = links[i].textContent.replace(/\s+/g, "");
+    if (name) pastedLinks.push({ name: name, href: links[i].getAttribute("href") });
+  }
+});
+
+function attachLinks(parsed) {
+  if (!pastedLinks.length) return;
+  var cfg  = MARKETS[parsed.market] || MARKETS.nagano;
+  var used = {};
+  for (var i = 0; i < parsed.items.length; i++) {
+    var it  = parsed.items[i];
+    var key = it.productName.replace(/\s+/g, "");
+    var hit = -1;
+    for (var k = 0; k < pastedLinks.length && hit < 0; k++) {
+      if (!used[k] && key && pastedLinks[k].name === key) hit = k;
+    }
+    if (hit < 0 && pastedLinks.length === parsed.items.length && !used[i]) hit = i;
+    if (hit < 0) continue;
+    used[hit] = true;
+    it.url = new URL(pastedLinks[hit].href, cfg.origin).href;
+    var m = it.url.match(/\/products\/([^/?#]+)/);
+    if (m) it.handle = decodeURIComponent(m[1]);
+  }
+}
+
+// 미리보기 썸네일 교체
+async function fetchMainImages(parsed) {
+  var cfg   = MARKETS[parsed.market] || MARKETS.nagano;
+  var cache = {};
+  for (var i = 0; i < parsed.items.length; i++) {
+    var it = parsed.items[i];
+    if (!it.handle) continue;
+    try {
+      if (!(it.handle in cache)) {
+        var res  = await fetch(cfg.origin + "/products/" + it.handle, { credentials: "omit" });
+        var doc  = new DOMParser().parseFromString(await res.text(), "text/html");
+        var meta = doc.querySelector('meta[property="og:image:secure_url"]') || doc.querySelector('meta[property="og:image"]');
+        cache[it.handle] = meta ? meta.content.replace(/^http:/, "https:") : "";
+      }
+      if (parsedData !== parsed) return; // 그 사이 새로 붙여넣었으면 중단
+      it.mainImage = cache[it.handle];
+      var img = document.querySelectorAll(".item-thumb")[i];
+      if (img && it.mainImage) {
+        var list = imageList(it, cfg);
+        img.dataset.u = list.join("|");
+        img.dataset.n = 0;
+        img.style.opacity = 1;
+        img.src = list[0];
+      }
+    } catch (e) {
+      console.warn("메인 이미지 조회 실패 (코드 기반 추측으로 대체):", it.handle, e);
+    }
+  }
+}
+
 document.getElementById("paste-input").addEventListener("input", function() {
   var text = this.value.trim();
   document.getElementById("debug-box").style.display       = "none";
   document.getElementById("preview-section").style.display = "none";
   parsedData = null;
-  if (!text) return;
+  if (!text) { pastedLinks = []; return; }
   parsedData = parseOrderText(text);
   showDebug(parsedData);
   if (parsedData.items.length > 0) {
+    attachLinks(parsedData);
     renderPreview(parsedData);
     translateAndRefresh(parsedData); // 번역
+    fetchMainImages(parsedData);     // 메인 이미지
   }
 });
 
@@ -327,8 +402,8 @@ function buildCode(pd) {
       name:             finalName,
       price:            it.price,
       qty:              it.qty,
-      url:              cfg.productUrl(it.code),
-      imageUrls:        cfg.imageUrls(it.code),
+      url:              it.url || cfg.productUrl(it.code),
+      imageUrls:        imageList(it, cfg),
       trackingNo:       it.trackingNo,
       carrier:          it.carrier,
       catVal:           it.catVal  || "",
