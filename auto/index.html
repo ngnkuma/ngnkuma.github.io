@@ -73,16 +73,21 @@ var MARKETS = {
   nagano: {
     label:      "나가노마켓",
     productUrl: function(c){ return "https://nagano-market.jp/products/" + c; },
-    imageUrl:         function(c){ return "https://nagano-market.jp/cdn/shop/files/" + c + "_1_700x.jpg"; },
-    imageFallbackUrl: function(c){ return "https://nagano-market.jp/cdn/shop/files/" + c + "_700x.jpg"; }
+    imageUrls: function(c){ var b = "https://nagano-market.jp/cdn/shop/files/" + c; return [b + "_0_700x.jpg", b + "_1_700x.jpg", b + "_700x.jpg"]; }
   },
   chiikawa: {
     label:      "치이카와마켓",
     productUrl: function(c){ return "https://chiikawamarket.jp/products/" + c; },
-    imageUrl:         function(c){ return "https://chiikawamarket.jp/cdn/shop/files/" + c + "_1_700x.jpg"; },
-    imageFallbackUrl: function(c){ return "https://chiikawamarket.jp/cdn/shop/files/" + c + "_700x.jpg"; }
+    imageUrls: function(c){ var b = "https://chiikawamarket.jp/cdn/shop/files/" + c; return [b + "_0_700x.jpg", b + "_1_700x.jpg", b + "_700x.jpg"]; }
   }
 };
+
+// 이미지 로드 실패 시 data-u(후보 목록, | 구분)의 다음 URL로 교체
+function imgFallback(img) {
+  var u = img.dataset.u.split("|"), n = (+img.dataset.n || 0) + 1;
+  if (n < u.length) { img.dataset.n = n; img.src = u[n]; }
+  else img.style.opacity = 0.2;
+}
 
 // ── 카테고리 ──────────────────────────────────────────
 var CATS = [
@@ -238,8 +243,7 @@ var displayName = it.enName || it.productName || "(상품명 미확인)";
     html +=
       '<div class="item-row">' +
         '<div class="item-top">' +
-          '<img class="item-thumb" src="' + cfg.imageUrl(it.code) + '"' +
-          ' onerror="if(this.dataset.fb){this.style.opacity=0.2;}else{this.dataset.fb=1;this.src=\'' + cfg.imageFallbackUrl(it.code) + '\';}">' +
+          '<img class="item-thumb" src="' + cfg.imageUrls(it.code)[0] + '" data-u="' + cfg.imageUrls(it.code).join("|") + '" onerror="imgFallback(this)">' +
           '<div class="item-info">' +
             '<div class="item-name" id="item-name-' + i + '">' + displayName + '</div>' +            '<div class="item-meta">¥' + Number(it.price).toLocaleString() + ' × ' + it.qty + '개</div>' +
           '</div>' +
@@ -324,8 +328,7 @@ function buildCode(pd) {
       price:            it.price,
       qty:              it.qty,
       url:              cfg.productUrl(it.code),
-      imageUrl:         cfg.imageUrl(it.code),
-      imageFallbackUrl: cfg.imageFallbackUrl(it.code),
+      imageUrls:        cfg.imageUrls(it.code),
       trackingNo:       it.trackingNo,
       carrier:          it.carrier,
       catVal:           it.catVal  || "",
@@ -371,13 +374,15 @@ function buildCode(pd) {
   L.push('  var cs=li.querySelector(".localDeliveryCode");');
   L.push('  if(cs){cs.value=d.carrier;fireEvents(cs);}');
   L.push('  var tp=li.querySelector(".thumbnailFilePath");');
-  L.push('  if(tp)tp.value=d.imageUrl;');
+  L.push('  if(tp)tp.value=d.imageUrls[0];');
   L.push('  var tb=li.querySelector(".thumbnail");');
   L.push('  if(tb){');
   L.push('    tb.classList.remove("no_thumbnail");');
-  L.push('    var im=document.createElement("img");');
-  L.push('    im.src=d.imageUrl;im.style.maxWidth="120px";im.style.maxHeight="120px";im.style.objectFit="contain";');
-  L.push('    im.onerror=function(){if(!this.dataset.fb){this.dataset.fb=1;this.src=d.imageFallbackUrl;}};');
+  L.push('    var im=document.createElement("img"),k=0;');
+  L.push('    im.style.maxWidth="120px";im.style.maxHeight="120px";im.style.objectFit="contain";');
+  L.push('    im.onerror=function(){k++;if(k<d.imageUrls.length)im.src=d.imageUrls[k];};');
+  L.push('    im.onload=function(){if(tp)tp.value=im.src;};');
+  L.push('    im.src=d.imageUrls[0];');
   L.push('    tb.innerHTML="";tb.appendChild(im);');
   L.push('  }');
   L.push('});');
